@@ -2493,7 +2493,7 @@ async function renderProviderForm(type, service = null) {
         </div>
         <div><label class="field-label">Password</label>
           <div class="relative">
-            <input class="input-glass pr-10" type="password" id="svc-password" value="${escapeHtml(s.serviceAppPassword?.password || "")}" required}/>
+            <input class="input-glass pr-10" type="password" id="svc-password" value="${escapeHtml(s.serviceAppPassword?.password || "")}" placeholder="${s.serviceAppPassword?.hasPassword ? "Saved. Type a new password to replace it" : ""}" required/>
             <button type="button" class="absolute inset-y-0 right-0 flex items-center pr-3 text-tertiary hover:text-white transition" data-action="toggle-password" title="Toggle password visibility">${ICONS.eye}</button>
           </div>
         </div>
@@ -2518,7 +2518,7 @@ async function renderProviderForm(type, service = null) {
         </div>
         <div><label class="field-label">Secret API Key</label>
         <div class="relative">
-            <input class="input-glass pr-10 font-mono" type="password" id="svc-api-key" value="${escapeHtml(s.serviceApiKey?.secretApiKey || "")}" required/>
+            <input class="input-glass pr-10 font-mono" type="password" id="svc-api-key" value="${escapeHtml(s.serviceApiKey?.secretApiKey || "")}" placeholder="${s.serviceApiKey?.hasKey ? "Saved. Type a new key to replace it" : ""}" required/>
             <button type="button" class="absolute inset-y-0 right-0 flex items-center pr-3 text-tertiary hover:text-white transition" data-action="toggle-password" title="Toggle password visibility">${ICONS.eye}</button>
           </div>
         </div>
