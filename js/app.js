@@ -85,7 +85,16 @@ function validFile(file) {
     showToast("Attachment size exceeds 5MB limit.", "error");
     return false;
   }
-  const allowedExtensions = [".pdf", ".png", ".jpg", ".jpeg", ".docx"];
+  const allowedExtensions = [
+    ".pdf",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".docx",
+    ".xlsx",
+    ".zip",
+    ".txt",
+  ];
   const fileExtension = file.name
     .slice(file.name.lastIndexOf("."))
     .toLowerCase();
