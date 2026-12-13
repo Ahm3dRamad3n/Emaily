@@ -22,6 +22,7 @@ import {
   AnalyticsService,
   AdminService,
   tokenStore,
+  startOAuth,
 } from "./api.js";
 import { BASE_URL } from "./env.js";
 
@@ -30,7 +31,7 @@ let currentSubscriptionData = null;
    Path helpers — the admin/ folder is one level down, so every
    link and asset path has to account for that.
    ============================================================ */
-const inAdmin = location.pathname.includes("/admin/");
+const inAdmin = location.pathname.includes("/admin");
 const path = window.location.pathname;
 const isLanding = path === "/" || path === "/index.html" || path === "/index";
 
@@ -764,6 +765,10 @@ function wireForm(name, rules) {
   if (!form || !success) return;
 
   form.addEventListener("submit", async function (e) {
+    const submitBtn = e.submitter;
+    if (!submitBtn) return;
+    const originalContent = submitBtn.innerHTML;
+    setBtnLoading(submitBtn, true, "Please wait...");
     e.preventDefault();
     if (!validate(rules)) return;
     let payload = new FormData();
@@ -808,6 +813,7 @@ function wireForm(name, rules) {
         "error",
       );
     }
+    setBtnLoading(submitBtn, false, originalContent);
   });
   form.addEventListener("input", function (e) {
     if (e.target && e.target.id) setError(e.target.id, "");
@@ -1225,8 +1231,9 @@ async function handleResetPassword(form) {
       "Failed to update password. The link might be expired (15-minute limit).",
     );
     errorEl.classList.remove("hidden");
-    setBtnLoading(btn, false, "Update Password");
   }
+
+  setBtnLoading(btn, false, "Update Password");
 }
 
 /* ============================================================
@@ -1633,7 +1640,7 @@ async function submitProject() {
     });
     showToast("Project created.", "success");
     closeModal();
-    renderCard("project", project, "create");
+    await renderCard("project", project, "create");
   } catch (err) {
     showToast(
       friendlyError(err, "Could not create project — check your plan limits."),
@@ -2066,7 +2073,7 @@ async function submitLinkService(projectId) {
     await ProjectService.linkService(projectId, service.id);
     showToast("Service linked successfully.", "success");
     closeModal();
-    renderCard("linkedService", { ...service, projectId }, "create");
+    await renderCard("linkedService", { ...service, projectId }, "create");
     updateProjectTabData(
       projectId,
       "linkedServices",
@@ -2098,7 +2105,7 @@ async function unlinkService(projectId, serviceId) {
       { id: serviceId },
       "delete",
     );
-    renderCard("linkedService", { id: serviceId, projectId }, "delete");
+    await renderCard("linkedService", { id: serviceId, projectId }, "delete");
   } catch (err) {
     showToast(friendlyError(err), "error");
   }
@@ -2213,7 +2220,7 @@ async function submitIntegration(projectId) {
     });
     showToast("Integration added.", "success");
     closeModal();
-    renderCard("integration", integration, "create");
+    await renderCard("integration", integration, "create");
     updateProjectTabData(projectId, "integrations", integration, "create");
   } catch (err) {
     showToast(
@@ -2310,7 +2317,7 @@ async function submitEditIntegration(integrationId, projectId, btnEl) {
 
     showToast("Integration updated successfully.", "success");
     closeModal();
-    renderCard("integration", integration, "update");
+    await renderCard("integration", integration, "update");
     updateProjectTabData(projectId, "integrations", integration, "update");
   } catch (err) {
     showToast(friendlyError(err), "error");
@@ -2329,7 +2336,7 @@ async function deleteIntegration(intId, projectId) {
   try {
     await IntegrationService.remove(intId);
     showToast("Integration removed.", "success");
-    renderCard("integration", { id: intId, projectId }, "delete");
+    await renderCard("integration", { id: intId, projectId }, "delete");
     updateProjectTabData(projectId, "integrations", { id: intId }, "delete");
   } catch (err) {
     showToast(friendlyError(err), "error");
@@ -2428,14 +2435,14 @@ async function deleteService(id) {
   try {
     await ServiceService.remove(id);
     showToast("Service deleted.", "success");
-    renderCard("service", { id }, "delete");
+    await renderCard("service", { id }, "delete");
   } catch (err) {
     showToast(friendlyError(err, "Could not delete service."), "error");
   }
 }
 
-function openServiceModal(service = null) {
-  if (service) return renderProviderForm(service.providerType, service);
+async function openServiceModal(service = null) {
+  if (service) return await renderProviderForm(service.providerType, service);
 
   openModal({
     title: "Add a sending service",
@@ -2471,6 +2478,7 @@ const PROVIDER_LIMITS = {
 async function renderProviderForm(type, service = null) {
   const s = service || {};
   let bodyHTML = "";
+  oauthModalServiceId = s.id || null;
 
   const limitsData = escapeHtml(
     decodeURIComponent(JSON.stringify(PROVIDER_LIMITS)),
@@ -2539,9 +2547,21 @@ async function renderProviderForm(type, service = null) {
     bodyHTML = `
       ${renderLimitBadge(PROVIDER_LIMITS[currentProvider] || "")}
       <div class="space-y-4">
-        <div class="grid grid-cols-2 gap-3">
-          <div><label class="field-label">From Name</label><input class="input-glass" id="svc-from-name" value="${escapeHtml(s.fromName || "")}" required/></div>
-          <div><label class="field-label">From Email</label><input class="input-glass" type="email" id="svc-from-email" value="${escapeHtml(s.fromEmail || "")}" required/></div>
+        <div class="grid gap-3">
+        <div><label class="field-label">From Name</label><input class="input-glass" id="svc-from-name" value="${escapeHtml(s.fromName || "")}" required/></div>
+        ${
+          s.id
+            ? `
+          <div>
+            <label class="field-label">From Email</label>
+            <div class="input-glass" style="display: flex; align-items: center; gap: 8px; cursor: default;">
+                <span>${escapeHtml(s.fromEmail || "")}</span>
+                <span style="margin-left: auto; color: var(--success); font-size: 12px;">Sending Email</span>
+            </div>
+        </div>
+          `
+            : ``
+        }
         </div>
         <div>
           <label class="field-label">OAuth Provider</label>
@@ -2582,8 +2602,6 @@ async function renderProviderForm(type, service = null) {
           `
           }
         </div>
-        <input type="hidden" id="svc-oauth-token" value="${s.serviceOauth?.accessToken || ""}" />
-        <input type="hidden" id="svc-oauth-refresh" value="${s.serviceOauth?.refreshToken || ""}" />
       </div>
     `;
   }
@@ -2592,7 +2610,10 @@ async function renderProviderForm(type, service = null) {
     title: service ? `Edit Service` : `Add ${type} Service`,
     wide: true,
     bodyHTML: bodyHTML,
-    footerHTML: `<button class="btn btn-ghost" data-action="close-modal">Cancel</button><button class="btn btn-aurora" data-action="save-service" data-id="${s.id || ""}" data-type="${type}">Save Service</button>`,
+    footerHTML:
+      s.id || type !== "OAuth"
+        ? `<button class="btn btn-ghost" data-action="close-modal">Cancel</button><button class="btn btn-aurora" data-action="save-service" data-id="${s.id || ""}" data-type="${type}">Save Service</button>`
+        : ``,
   });
 }
 
@@ -2600,7 +2621,7 @@ async function saveService(id, type) {
   let payload = {
     providerType: type,
     fromName: $("#svc-from-name").value.trim(),
-    fromEmail: $("#svc-from-email").value.trim(),
+    fromEmail: $("#svc-from-email")?.value.trim() || null,
     isActive: true,
   };
 
@@ -2616,17 +2637,6 @@ async function saveService(id, type) {
       providerName: $("#svc-api-provider").value,
       secretApiKey: $("#svc-api-key").value,
     };
-  } else if (type === "OAuth") {
-    const token = $("#svc-oauth-token").value;
-    if (!token && !id)
-      return showToast("You must authorize the account first.", "error");
-
-    payload.serviceOauth = {
-      oauthProvider: $("#svc-oauth-provider").value,
-      accessToken: token,
-      refreshToken: $("#svc-oauth-refresh").value,
-      tokenExpiry: new Date(Date.now() + 3600 * 1000).toISOString(), // Example expiry
-    };
   }
 
   try {
@@ -2635,50 +2645,117 @@ async function saveService(id, type) {
       saved = await ServiceService.update(id, payload);
       showToast("Service updated successfully.", "success");
       closeModal();
-      renderCard("service", saved, "update");
+      await renderCard("service", saved, "update");
     } else {
       saved = await ServiceService.create(payload);
       showToast("Service created successfully.", "success");
       closeModal();
-      renderCard("service", saved, "create");
+      await renderCard("service", saved, "create");
     }
   } catch (err) {
     showToast(friendlyError(err), "error");
   }
 }
 
-function triggerOAuthFlow() {
-  const provider = $("#svc-oauth-provider").value; // "Google" or "Microsoft"
+let oauthModalServiceId = null;
+async function triggerOAuthFlow() {
+  const provider = $("#svc-oauth-provider").value;
+  const triggerBtn = $("#trigger-oauth-btn");
 
-  const userToken = tokenStore.getAccessToken();
+  const popupName = `OAuthLogin_${crypto.randomUUID()}`;
+  const popup = window.open("about:blank", popupName, "width=500,height=600");
+  if (!popup) {
+    showToast("Please allow pop-ups for this site, then try again.", "error");
+    return;
+  }
 
-  const backendAuthUrl = `${BASE_URL}/oauth/authorize?provider=${provider}&access_token=${userToken}`;
+  const API_ORIGIN = new URL(BASE_URL, window.location.href).origin;
+  let settled = false;
+  let timer = null;
+  let closedPoll = null;
 
-  const popup = window.open(
-    backendAuthUrl,
-    "OAuthLogin",
-    "width=500,height=600",
-  );
-
-  const oauthListener = (event) => {
-    if (event.data && event.data.type === "oauth_success") {
-      $("#svc-oauth-token").value = event.data.accessToken;
-      $("#svc-oauth-refresh").value = event.data.refreshToken;
-
-      const statusEl = $("#oauth-status");
-      statusEl.textContent = "Authorized Successfully!";
-      statusEl.style.color = "var(--success)";
-      $("#svc-oauth-provider").disabled = true;
-
-      $("#trigger-oauth-btn").style.display = "none";
-      showToast("OAuth authorization successful.", "success");
-
-      window.removeEventListener("message", oauthListener);
-      popup.close();
-    }
+  const cleanup = () => {
+    settled = true;
+    if (timer) clearTimeout(timer);
+    if (closedPoll) clearInterval(closedPoll);
+    window.removeEventListener("message", onMessage);
+    if (triggerBtn) triggerBtn.disabled = false;
   };
 
-  window.addEventListener("message", oauthListener, false);
+  const fail = (message) => {
+    if (settled) return;
+    cleanup();
+    try {
+      popup.close();
+    } catch (_) {}
+    showToast(message, "error");
+  };
+
+  const succeed = async () => {
+    if (settled) return;
+    cleanup();
+    try {
+      popup.close();
+    } catch (_) {}
+    closeModal();
+    showToast("Service connected.", "success");
+    await initServicesPage();
+  };
+
+  const onMessage = async (event) => {
+    if (event.origin !== API_ORIGIN) return;
+    if (event.source !== popup) return;
+    const data = event.data;
+    if (!data || typeof data.type !== "string") return;
+    if (data.type === "oauth_done") await succeed();
+    else if (data.type === "oauth_error")
+      fail(data.message || "Authorization failed.");
+  };
+
+  window.addEventListener("message", onMessage, false);
+
+  closedPoll = setInterval(() => {
+    if (settled) return;
+    if (popup.closed) fail("Authorization was cancelled.");
+  }, 1000);
+
+  timer = setTimeout(
+    () => fail("Authorization timed out. Please try again."),
+    5 * 60 * 1000,
+  );
+
+  await (async () => {
+    try {
+      if (triggerBtn) triggerBtn.disabled = true;
+
+      const fromName = $("#svc-from-name")?.value.trim() || null;
+      const { state } = await startOAuth(
+        provider,
+        oauthModalServiceId,
+        fromName,
+      );
+      if (settled) return;
+
+      // POST من صفحة الفرونت للنافذة المنبثقة: الحالة في الـ body، مش في الـ URL
+      const form = document.createElement("form");
+      form.method = "POST";
+      form.action = `${BASE_URL}/oauth/launch`;
+      form.target = popupName;
+      form.style.display = "none";
+
+      const input = document.createElement("input");
+      input.type = "hidden";
+      input.name = "state";
+      input.value = state;
+      form.appendChild(input);
+
+      document.body.appendChild(form);
+      form.submit();
+      form.remove();
+    } catch (err) {
+      fail(friendlyError(err));
+    }
+  })();
 }
 
 /* ============================================================
@@ -2785,7 +2862,7 @@ async function deleteTemplate(templateId) {
   try {
     await TemplateService.remove(templateId);
     showToast("Template deleted.", "success");
-    renderCard("template", { id: templateId }, "delete");
+    await renderCard("template", { id: templateId }, "delete");
   } catch (err) {
     showToast(friendlyError(err), "error");
   }
@@ -3018,7 +3095,6 @@ function openTestModal(template, project) {
     .getElementById("btn-send-test")
     .addEventListener("click", async (e) => {
       const btn = e.target;
-      const originalText = btn.innerHTML;
       const payloadText = document.getElementById("test-request-payload").value;
       const responseContainer = document.getElementById(
         "test-response-container",
@@ -3027,8 +3103,8 @@ function openTestModal(template, project) {
       const responseBody = document.getElementById("test-response-body");
 
       // تصفير الأخطاء وتغيير حالة الزر
-      btn.innerHTML = "Sending...";
-      btn.disabled = true;
+      const originalContent = btn.innerHTML;
+      setBtnLoading(btn, true, "Sending...");
       responseContainer.classList.add("hidden");
 
       try {
@@ -3057,8 +3133,7 @@ function openTestModal(template, project) {
         responseStatus.style.color = "var(--danger)";
         responseBody.textContent = error.message;
       } finally {
-        btn.innerHTML = originalText;
-        btn.disabled = false;
+        setBtnLoading(btn, false, originalContent);
       }
     });
 }
@@ -3145,6 +3220,35 @@ async function templateEditorHTML({
     { name: "Kinde", value: "https://kinde.com" },
     { name: "Custom App (Internal)", value: "CustomApp" },
   ];
+
+  const FIREBASE_ISSUER = "https://firebaseappcheck.googleapis.com";
+  const storedIssuer =
+    typeof t.issuer === "string" ? t.issuer.trim() : "CustomApp";
+
+  const storedFirebaseNumber = storedIssuer.startsWith(`${FIREBASE_ISSUER}/`)
+    ? storedIssuer.slice(FIREBASE_ISSUER.length + 1).replace(/\/+$/, "")
+    : "";
+
+  const legacyFirebaseIssuer =
+    storedIssuer === FIREBASE_ISSUER && !storedFirebaseNumber;
+
+  const selectedIssuer = issuers.find(
+    (issuer) =>
+      issuer.value === storedIssuer ||
+      (issuer.name === "Firebase App Check" &&
+        storedIssuer.startsWith(`${issuer.value}`)),
+  );
+
+  const selectedIssuerName = selectedIssuer?.name || "";
+  const requiresAppCheckSecret = [
+    "Custom App (Internal)",
+    "Firebase App Check",
+  ].includes(selectedIssuerName);
+  const isFirebaseAppCheckIssuer = selectedIssuerName === "Firebase App Check";
+
+  const appCheckSecretValue = isFirebaseAppCheckIssuer
+    ? storedFirebaseNumber
+    : t.appCheckSecret || "";
 
   return `
     <a href="${urlFor("templates", "?project=" + project.id)}" class="btn btn-ghost btn-sm mb-5">← Templates</a>
@@ -3233,12 +3337,16 @@ The resend option for the template will be disabled.</label></div>
             ${t.enableAppCheck ? "checked" : ""} 
             onchange="
                 const issuer = document.getElementById('tpl-appcheck-issuer');
-                const secret = document.getElementById('tpl-appcheck-secret');
                 issuer.disabled = !this.checked;
-                
-                // الحقل السري يظهر فقط للـ CustomApp أو الخيار الافتراضي
-                const requiresSecret = ['CustomApp', ''].includes(issuer.value);
-                secret.disabled = !(this.checked && requiresSecret);
+
+                const issuerName = issuer.options[issuer.selectedIndex].dataset.issuerName || '';
+                const requiresSecret = ['Custom App (Internal)', 'Firebase App Check'].includes(issuerName);
+
+                const isFirebaseApp = issuerName === 'Firebase App Check';
+                document.getElementById('tpl-appcheck-secret-label').textContent = isFirebaseApp ? 'Firebase Project Number' : 'App Check Secret Key';
+                document.getElementById('tpl-appcheck-secret').placeholder = isFirebaseApp ? 'e.g., 123456789012' : 'Required for Custom App (HS256)';
+
+                document.getElementById('tpl-appcheck-secret-container').classList.toggle('hidden', !(this.checked && requiresSecret));
             " /> 
         App Check
     </label>
@@ -3253,29 +3361,38 @@ The resend option for the template will be disabled.</label></div>
                 onchange="
                     const isChecked = document.getElementById('tpl-appcheck').checked;
                     const secretInput = document.getElementById('tpl-appcheck-secret');
+
+                    const issuerName = this.options[this.selectedIndex].dataset.issuerName || '';
+                    const requiresSecret = ['Custom App (Internal)', 'Firebase App Check'].includes(issuerName);
                     
-                    const requiresSecret = ['CustomApp', ''].includes(this.value);
+                    const isFirebaseApp = issuerName === 'Firebase App Check';
+                    document.getElementById('tpl-appcheck-secret-label').textContent = isFirebaseApp ? 'Firebase Project Number' : 'App Check Secret Key';
+                    document.getElementById('tpl-appcheck-secret').placeholder = isFirebaseApp ? 'e.g., 123456789012' : 'Required for Custom App (HS256)';
                     
-                    secretInput.disabled = !(isChecked && requiresSecret);
+                    document.getElementById('tpl-appcheck-secret-container').classList.toggle('hidden', !(isChecked && requiresSecret));
                     
                     // تفريغ الحقل السري تلقائياً لو اختار مزود خارجي مثل Firebase أو Auth0
                     if (!requiresSecret) {
                         secretInput.value = '';
                     }
                 ">
-                <option value="">— Any Issuer (Default) —</option>
-                ${issuers.map((iss) => `<option value="${iss.value}" ${t.appCheckIssuer === iss.value ? "selected" : ""}>${iss.name}</option>`).join("")}
+                ${issuers.map((iss) => `<option value="${iss.value}" data-issuer-name="${escapeHtml(iss.name)}" ${selectedIssuer === iss ? "selected" : ""}>${escapeHtml(iss.name)}</option>`).join("")}
             </select>
         </div>
 
         <!-- 2. حقل المفتاح السري (يظهر فقط عند الحاجة) -->
-        <div>
-            <label class="field-label">App Check Secret Key</label>
-            <input class="input-glass font-mono disabled:opacity-50 disabled:cursor-not-allowed transition" 
+        <div id="tpl-appcheck-secret-container" class="${t.enableAppCheck && requiresAppCheckSecret ? "" : "hidden"}">
+            <label id="tpl-appcheck-secret-label" class="field-label">${isFirebaseAppCheckIssuer ? "Firebase Project Number" : "App Check Secret Key"}</label>
+            <input class="input-glass font-mono transition"
                 id="tpl-appcheck-secret" 
-                value="${escapeHtml(t.appCheckSecret || "")}" 
-                placeholder="Required for Custom App (HS256)" 
-                ${t.enableAppCheck && ["CustomApp", ""].includes(t.appCheckIssuer || "") ? "" : "disabled"} />
+                value="${escapeHtml(appCheckSecretValue)}" 
+                placeholder="${isFirebaseAppCheckIssuer ? "e.g., 123456789012" : "Required for Custom App (HS256)"}" />
+                        <p id="tpl-appcheck-legacy-hint"
+               class="text-xs mt-1 ${legacyFirebaseIssuer ? "" : "hidden"}"
+               style="color: var(--warning);">
+              This template was saved with a Firebase issuer that has no project number.
+              Enter the number once and save; it will be stored in the issuer from now on.
+            </p>
         </div>
     </div>
 </div>
@@ -3377,6 +3494,28 @@ async function submitTemplateEditor(projectId, templateId, maxAttachments) {
   const recaptcha = $("#tpl-recaptcha").checked;
   const appCheck = $("#tpl-appcheck").checked;
 
+  const issuerSelect = $("#tpl-appcheck-issuer");
+  const isFirebaseAppCheck =
+    issuerSelect.selectedOptions[0]?.dataset.issuerName ===
+    "Firebase App Check";
+  const isCustomAppCheck =
+    issuerSelect.selectedOptions[0]?.dataset.issuerName ===
+    "Custom App (Internal)";
+  const appCheckSecret = $("#tpl-appcheck-secret").value.trim();
+  if (appCheck && (isFirebaseAppCheck || isCustomAppCheck) && !appCheckSecret) {
+    return showToast(
+      isFirebaseAppCheck
+        ? "Enter the Firebase Project Number."
+        : "Enter the App Check Secret Key.",
+      "error",
+    );
+  }
+  const appCheckIssuer = isFirebaseAppCheck
+    ? `https://firebaseappcheck.googleapis.com/${appCheckSecret}`
+    : !isCustomAppCheck
+      ? $("#tpl-appcheck-issuer").value.trim()
+      : null;
+
   const payload = {
     name,
     toEmail,
@@ -3393,8 +3532,8 @@ async function submitTemplateEditor(projectId, templateId, maxAttachments) {
       : null,
 
     enableAppCheck: appCheck,
-    issuer: appCheck ? $("#tpl-appcheck-issuer").value.trim() : null,
-    appCheckSecret: appCheck ? $("#tpl-appcheck-secret").value.trim() : null,
+    issuer: appCheckIssuer,
+    appCheckSecret: appCheck && !isFirebaseAppCheck ? appCheckSecret : null,
 
     doSaveInHistory: !$("#tpl-donot-save-history").checked,
 
@@ -4273,7 +4412,7 @@ async function searchDbUsers(page = 1) {
   const term = $("#db-search").value.trim();
 
   if (!term) {
-    return loadAdminUsers();
+    return await loadAdminUsers();
   }
 
   try {
@@ -4289,7 +4428,7 @@ async function searchDbProjects(page = 1) {
   const term = $("#db-search").value.trim();
 
   if (!term) {
-    return loadAdminProjects();
+    return await loadAdminProjects();
   }
 
   try {
@@ -4305,7 +4444,7 @@ async function searchDbTemplates(page = 1) {
   const term = $("#db-search").value.trim();
 
   if (!term) {
-    return loadAdminTemplates();
+    return await loadAdminTemplates();
   }
 
   try {
@@ -4321,7 +4460,7 @@ async function searchDbServices(page = 1) {
   const term = $("#db-search").value.trim();
 
   if (!term) {
-    return loadAdminServices();
+    return await loadAdminServices();
   }
 
   try {
@@ -4337,7 +4476,7 @@ async function searchDbBanned(page = 1) {
   const term = $("#db-search").value.trim();
 
   if (!term) {
-    return loadAdminBanned();
+    return await loadAdminBanned();
   }
 
   try {
@@ -4353,7 +4492,7 @@ async function searchDbLogs(page = 1) {
   const term = $("#db-search").value.trim();
 
   if (!term) {
-    return loadAdminLogs();
+    return await loadAdminLogs();
   }
 
   try {
@@ -4855,7 +4994,7 @@ async function initAdminUsersPage() {
 async function loadAdminUsers(page = 1, res = null) {
   const term = $("#db-search").value.trim();
   if (term) {
-    return searchDbUsers(page);
+    return await searchDbUsers(page);
   }
 
   res = res || (await AdminService.listUsers(page));
@@ -5116,7 +5255,7 @@ async function initAdminBannedPage() {
 async function loadAdminBanned(page = 1, res = null) {
   const term = $("#db-search").value.trim();
   if (term) {
-    return searchDbBanned(page);
+    return await searchDbBanned(page);
   }
   res = res || (await AdminService.listBanned(page));
   renderBannedTable(res);
@@ -5336,7 +5475,7 @@ async function initAdminProjectsPage() {
 async function loadAdminProjects(page = 1, res = null) {
   const term = $("#db-search").value.trim();
   if (term) {
-    return searchDbProjects(page);
+    return await searchDbProjects(page);
   }
   res = res || (await AdminService.listProjects(page));
   renderProjectsTable(res);
@@ -5372,7 +5511,7 @@ async function initAdminTemplatesPage() {
 async function loadAdminTemplates(page = 1, res = null) {
   const term = $("#db-search").value.trim();
   if (term) {
-    return searchDbTemplates(page);
+    return await searchDbTemplates(page);
   }
   res = res || (await AdminService.listTemplates(page));
   renderTemplatesTable(res);
@@ -5451,7 +5590,7 @@ async function initAdminServicesPage() {
 async function loadAdminServices(page = 1, res = null) {
   const term = $("#db-search").value.trim();
   if (term) {
-    return searchDbServices(page);
+    return await searchDbServices(page);
   }
   res = res || (await AdminService.listServices(page));
   renderServicesTable(res);
@@ -5560,7 +5699,7 @@ async function initAdminLogsPage() {
 async function loadAdminLogs(page = 1, res = null) {
   const term = $("#db-search").value.trim();
   if (term) {
-    return searchDbLogs(page);
+    return await searchDbLogs(page);
   }
   res = res || (await AdminService.listLogs(page));
   renderLogsTable(res);
@@ -5675,7 +5814,7 @@ document.addEventListener("click", async (e) => {
 
   switch (a) {
     case "logout": {
-      handleLogout();
+      await handleLogout();
       break;
     }
     case "forgot-password": {
@@ -5683,7 +5822,7 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "submit-forgot-password": {
-      submitForgotPassword();
+      await submitForgotPassword();
       break;
     }
     case "open-project-modal": {
@@ -5691,11 +5830,11 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "submit-project": {
-      submitProject();
+      await submitProject();
       break;
     }
     case "delete-project": {
-      deleteProjectAndRedirect(target.dataset.id);
+      await deleteProjectAndRedirect(target.dataset.id);
       break;
     }
     case "set-project-tab": {
@@ -5723,48 +5862,48 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "regenerate-keys": {
-      regenerateKeys(target.dataset.id);
+      await regenerateKeys(target.dataset.id);
       break;
     }
 
     case "open-service-modal": {
-      openServiceModal();
+      await openServiceModal();
       break;
     }
     case "pick-provider": {
-      renderProviderForm(target.dataset.type);
+      await renderProviderForm(target.dataset.type);
       break;
     }
     case "save-service": {
-      saveService(target.dataset.id, target.dataset.type);
+      await saveService(target.dataset.id, target.dataset.type);
       break;
     }
     case "trigger-oauth-flow": {
-      triggerOAuthFlow();
+      await triggerOAuthFlow();
       break;
     }
     case "open-link-service-modal": {
-      openLinkServiceModal(target.dataset.projectId);
+      await openLinkServiceModal(target.dataset.projectId);
       break;
     }
     case "submit-link-service": {
-      submitLinkService(target.dataset.projectId);
+      await submitLinkService(target.dataset.projectId);
       break;
     }
     case "unlink-service": {
-      unlinkService(target.dataset.projectId, target.dataset.serviceId);
+      await unlinkService(target.dataset.projectId, target.dataset.serviceId);
       break;
     }
     case "edit-service": {
-      openServiceModal(JSON.parse(target.dataset.service));
+      await openServiceModal(JSON.parse(target.dataset.service));
       break;
     }
     case "delete-service": {
-      deleteService(target.dataset.id);
+      await deleteService(target.dataset.id);
       break;
     }
     case "toggle-service": {
-      toggleServiceStatus(
+      await toggleServiceStatus(
         target.dataset.id,
         target.dataset.active === "true",
         target,
@@ -5776,11 +5915,11 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "submit-integration": {
-      submitIntegration(target.dataset.projectId);
+      await submitIntegration(target.dataset.projectId);
       break;
     }
     case "toggle-integration": {
-      toggleIntegrationStatus(
+      await toggleIntegrationStatus(
         target.dataset.id,
         target.dataset.active === "true",
         target,
@@ -5796,7 +5935,7 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "submit-edit-integration": {
-      submitEditIntegration(
+      await submitEditIntegration(
         target.dataset.id,
         target.dataset.projectId,
         target,
@@ -5804,7 +5943,7 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "delete-integration": {
-      deleteIntegration(target.dataset.id, target.dataset.projectId);
+      await deleteIntegration(target.dataset.id, target.dataset.projectId);
       break;
     }
 
@@ -5829,11 +5968,11 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "delete-template": {
-      deleteTemplate(target.dataset.id);
+      await deleteTemplate(target.dataset.id);
       break;
     }
     case "toggle-template-status": {
-      toggleTemplateStatus(
+      await toggleTemplateStatus(
         target.dataset.id,
         target.dataset.active === "true",
         target,
@@ -5848,7 +5987,7 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "remove-attachment": {
-      removeAttachment(
+      await removeAttachment(
         target.dataset.attachmentId,
         target.dataset.maxAttachments,
       );
@@ -5880,7 +6019,7 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "copy-text": {
-      copyToClipboard(target.dataset.copy, target);
+      await copyToClipboard(target.dataset.copy, target);
       break;
     }
     case "toggle-reveal-key": {
@@ -5911,7 +6050,7 @@ document.addEventListener("click", async (e) => {
     }
 
     case "toggle-project-status": {
-      toggleProjectStatus(
+      await toggleProjectStatus(
         target.dataset.id,
         target.dataset.active === "true",
         target,
@@ -5920,15 +6059,15 @@ document.addEventListener("click", async (e) => {
     }
 
     case "delete-account": {
-      deleteAccount();
+      await deleteAccount();
       break;
     }
     case "view-submission": {
-      viewSubmission(target.dataset.id, target.dataset.projectId);
+      await viewSubmission(target.dataset.id, target.dataset.projectId);
       break;
     }
     case "retry-submission": {
-      retrySubmission(target.dataset.id, target.dataset.projectId);
+      await retrySubmission(target.dataset.id, target.dataset.projectId);
       break;
     }
     case "subscribe-plan": {
@@ -5952,7 +6091,7 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "toggle-user-status": {
-      toggleUserStatus(
+      await toggleUserStatus(
         target.dataset.id,
         target.dataset.active === "true",
         target,
@@ -5960,11 +6099,11 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "admin-view-user": {
-      openAdminViewUserModal(target.dataset.id);
+      await openAdminViewUserModal(target.dataset.id);
       break;
     }
     case "admin-open-subscribe": {
-      openAdminSubscribeModal(target.dataset.id, target.dataset.name);
+      await openAdminSubscribeModal(target.dataset.id, target.dataset.name);
       break;
     }
     case "confirm-admin-subscribe": {
@@ -5977,23 +6116,23 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "view-user-projects": {
-      openAdminUserProjectsModal(target.dataset.id, target.dataset.name);
+      await openAdminUserProjectsModal(target.dataset.id, target.dataset.name);
       break;
     }
     case "view-admin-project": {
-      openAdminProjectDrilldown(target.dataset.id);
+      await openAdminProjectDrilldown(target.dataset.id);
       break;
     }
     case "view-admin-template": {
-      openAdminTemplateDetail(target.dataset.id);
+      await openAdminTemplateDetail(target.dataset.id);
       break;
     }
     case "view-admin-service": {
-      openAdminServiceDetail(target.dataset.id);
+      await openAdminServiceDetail(target.dataset.id);
       break;
     }
     case "view-ban-details": {
-      openBanDetailsModal(target.dataset.id);
+      await openBanDetailsModal(target.dataset.id);
       break;
     }
     case "open-ban-modal": {
@@ -6001,17 +6140,17 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "submit-ban": {
-      submitBan();
+      await submitBan();
       break;
     }
     case "delete-ban": {
       const reason = $("#ban-reason").value.trim();
-      deleteBanned(target.dataset.id, reason);
+      await deleteBanned(target.dataset.id, reason);
       break;
     }
     case "reduce-ban": {
       const reason = $("#ban-reason").value.trim();
-      reduceBanned(target.dataset.id, reason);
+      await reduceBanned(target.dataset.id, reason);
       break;
     }
     case "open-plan-modal": {
@@ -6023,7 +6162,7 @@ document.addEventListener("click", async (e) => {
       break;
     }
     case "submit-plan": {
-      submitPlan();
+      await submitPlan();
       break;
     }
     case "pagination-jump-btn": {
@@ -6049,12 +6188,12 @@ document.addEventListener("click", async (e) => {
           page,
           target.dataset.projectid,
         );
-      } else if (scope === "users") loadAdminUsers(page);
-      else if (scope === "projects") loadAdminProjects(page);
-      else if (scope === "templates") loadAdminTemplates(page);
-      else if (scope === "services") loadAdminServices(page);
-      else if (scope === "banned") lodAdminBanned(page);
-      else if (scope === "logs") loadAdminLogs(page);
+      } else if (scope === "users") await loadAdminUsers(page);
+      else if (scope === "projects") await loadAdminProjects(page);
+      else if (scope === "templates") await loadAdminTemplates(page);
+      else if (scope === "services") await loadAdminServices(page);
+      else if (scope === "banned") await loadAdminBanned(page);
+      else if (scope === "logs") await loadAdminLogs(page);
       break;
     }
     case "confirm-ok": {
@@ -6148,13 +6287,14 @@ document.addEventListener("click", async (e) => {
       console.assert(false, `Unknown data-action: ${a}`);
     }
   }
+
   setBtnLoading(target, false, originalContent);
 });
 
 /* ============================================================
    Event delegation — change events
    ============================================================ */
-document.addEventListener("change", (e) => {
+document.addEventListener("change", async (e) => {
   if (e.target.id === "project-picker") {
     const url = new URL(location.href);
     url.searchParams.set("project", e.target.value);
@@ -6175,12 +6315,12 @@ document.addEventListener("change", (e) => {
       !e.target.checked,
     );
   } else if (e.target.id === "attachment-input" && e.target.files[0]) {
-    uploadAttachment(e.target.files[0], e.target.dataset.maxAttachments);
+    await uploadAttachment(e.target.files[0], e.target.dataset.maxAttachments);
   } else if (e.target.id && e.target.id.startsWith("accessMode-")) {
     const projectId = e.target.dataset.projectId;
     const newValue = e.target.value;
 
-    updateProjectAccessMode(projectId, newValue, e.target);
+    await updateProjectAccessMode(projectId, newValue, e.target);
   }
 });
 
@@ -6245,31 +6385,31 @@ document.addEventListener("submit", async (e) => {
 
   switch (form.id) {
     case "form-login": {
-      handleLogin(form);
+      await handleLogin(form);
       break;
     }
     case "form-register": {
-      handleRegister(form);
+      await handleRegister(form);
       break;
     }
     case "form-reset-password": {
-      handleResetPassword(form);
+      await handleResetPassword(form);
       break;
     }
     case "form-account": {
-      saveAccount(form.dataset.token, form.dataset.email);
+      await saveAccount(form.dataset.token, form.dataset.email);
       break;
     }
     case "form-change-password": {
-      changePassword(form);
+      await changePassword(form);
       break;
     }
     case "form-project-settings": {
-      saveProjectSettings(form.dataset.id);
+      await saveProjectSettings(form.dataset.id);
       break;
     }
     case "form-template-editor": {
-      submitTemplateEditor(
+      await submitTemplateEditor(
         form.dataset.projectId,
         form.dataset.templateId || null,
         form.dataset.maxAttachments,
@@ -6280,6 +6420,7 @@ document.addEventListener("submit", async (e) => {
       console.assert(false, `Unknown formId: ${form.id}`);
     }
   }
+
   setBtnLoading(submitBtn, false, originalContent);
 });
 

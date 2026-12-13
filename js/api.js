@@ -335,3 +335,33 @@ export const AdminService = {
   // Subscription
   subscribe: (planId, userId) => post("/admin/subscribe", { planId, userId }),
 };
+
+/* ============================================================
+    OAUTH
+    ============================================================ */
+export async function startOAuth(provider, serviceId, fromName) {
+  const url =
+    `${BASE_URL}/oauth/start?provider=${encodeURIComponent(provider)}` +
+    (serviceId ? `&serviceId=${encodeURIComponent(serviceId)}` : "");
+
+  const res = await fetch(url, {
+    method: "POST",
+    credentials: "include", // مهم: من غيرها المتصفح مش هيحفظ الكوكي
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${tokenStore.getAccessToken()}`,
+    },
+    body: JSON.stringify({ fromName }), // Pass fromName in the request body
+  });
+
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiError(
+      data?.message || `Request failed (${res.status})`,
+      res.status,
+      data,
+    );
+  }
+
+  return res.json();
+}
