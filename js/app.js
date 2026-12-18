@@ -1228,7 +1228,7 @@ async function handleResetPassword(form) {
   } catch (err) {
     errorEl.textContent = friendlyError(
       err,
-      "Failed to update password. The link might be expired (15-minute limit).",
+      "Failed to update password. The link might be expired (5-minutes limit).",
     );
     errorEl.classList.remove("hidden");
   }
@@ -3246,9 +3246,12 @@ async function templateEditorHTML({
   ].includes(selectedIssuerName);
   const isFirebaseAppCheckIssuer = selectedIssuerName === "Firebase App Check";
 
+  const hasRecaptchaSecret = t.hasRecaptchaSecret === true;
+  const hasAppCheckSecret = t.hasAppCheckSecret === true;
+
   const appCheckSecretValue = isFirebaseAppCheckIssuer
     ? storedFirebaseNumber
-    : t.appCheckSecret || "";
+    : "";
 
   return `
     <a href="${urlFor("templates", "?project=" + project.id)}" class="btn btn-ghost btn-sm mb-5">← Templates</a>
@@ -3267,7 +3270,7 @@ async function templateEditorHTML({
       ${TEMPLATE_TABS.map(([key, label]) => `<button type="button" class="tab-btn ${currentTab === key ? "is-active" : ""}" data-action="set-template-tab" data-tab="${key}">${label}</button>`).join("")}
     </div>
 
-    <form id="form-template-editor" data-project-id="${project.id}" data-template-id="${t.id || ""}" class="max-w-3xl space-y-6">
+    <form id="form-template-editor" data-project-id="${project.id}" data-template-id="${t.id || ""}" data-has-recaptcha-secret="${hasRecaptchaSecret}" data-has-appcheck-secret="${hasAppCheckSecret}" class="max-w-3xl space-y-6">
 
       <!-- القسم الأول: تفاصيل الإيميل -->
       <div id="tab-email" class="editor-section ${currentTab === "email" ? "block" : "hidden"}">
@@ -3323,10 +3326,14 @@ The resend option for the template will be disabled.</label></div>
 
                 <!-- Google reCAPTCHA (v2 & v3) -->
                 <div class="border-b border-white/10 pb-5">
-                    <label class="flex items-center gap-2 text-sm font-medium mb-3"><input type="checkbox" class="checkbox-glass" id="tpl-recaptcha" ${t.enableRecaptchaV2 ? "checked" : ""} onchange="document.getElementById('tpl-recaptcha-secret-key').disabled = !this.checked;" />Google reCAPTCHA (v2 & v3)</label>
-                    <div class="pl-6">
-                        <label class="field-label">reCAPTCHA Secret Key</label>
-                        <input class="input-glass font-mono disabled:opacity-50 disabled:cursor-not-allowed transition" id="tpl-recaptcha-secret-key" value="${escapeHtml(t.recaptchaSecretKey || "")}" placeholder="6Lxxxxxxxxxxxxxxxxxxxxxxxx" ${t.enableRecaptchaV2 ? "" : "disabled"} />
+                    <label class="flex items-center gap-2 text-sm font-medium mb-3"><input type="checkbox" class="checkbox-glass" id="tpl-recaptcha" ${t.enableRecaptchaV2 ? "checked" : ""} />Google reCAPTCHA (v2 & v3)</label>
+                    <div class="pl-6 ${t.enableRecaptchaV2 ? "" : "hidden"}" id="tpl-recaptcha-secret-key-wrap">
+                        <label class="field-label" for="tpl-recaptcha-secret-key">reCAPTCHA Secret Key</label>
+                        <input class="input-glass font-mono" id="tpl-recaptcha-secret-key" value="" autocomplete="off" placeholder="${hasRecaptchaSecret ? "Saved - leave blank to keep the current key" : "6Lxxxxxxxxxxxxxxxxxxxxxxxx"}" />
+                        <p class="text-xs mt-1 flex items-center gap-2 flex-wrap">
+                          <span class="status-pill ${hasRecaptchaSecret ? "is-success" : "is-neutral"}">${hasRecaptchaSecret ? "Key stored" : "No key stored"}</span>
+                          <span class="text-tertiary">${hasRecaptchaSecret ? "Type a new key only if you want to replace the stored one." : "Submissions are rejected while reCAPTCHA is on and no key is stored."}</span>
+                        </p>
                     </div>
                 </div>
 
@@ -3344,7 +3351,9 @@ The resend option for the template will be disabled.</label></div>
 
                 const isFirebaseApp = issuerName === 'Firebase App Check';
                 document.getElementById('tpl-appcheck-secret-label').textContent = isFirebaseApp ? 'Firebase Project Number' : 'App Check Secret Key';
-                document.getElementById('tpl-appcheck-secret').placeholder = isFirebaseApp ? 'e.g., 123456789012' : 'Required for Custom App (HS256)';
+                const secretBox = document.getElementById('tpl-appcheck-secret');
+                secretBox.placeholder = isFirebaseApp ? 'e.g., 123456789012' : (secretBox.dataset.hasSecret === 'true' ? 'Saved - leave blank to keep the current key' : 'Required for Custom App (HS256)');
+                document.getElementById('tpl-appcheck-secret-status').classList.toggle('hidden', isFirebaseApp);
 
                 document.getElementById('tpl-appcheck-secret-container').classList.toggle('hidden', !(this.checked && requiresSecret));
             " /> 
@@ -3367,8 +3376,9 @@ The resend option for the template will be disabled.</label></div>
                     
                     const isFirebaseApp = issuerName === 'Firebase App Check';
                     document.getElementById('tpl-appcheck-secret-label').textContent = isFirebaseApp ? 'Firebase Project Number' : 'App Check Secret Key';
-                    document.getElementById('tpl-appcheck-secret').placeholder = isFirebaseApp ? 'e.g., 123456789012' : 'Required for Custom App (HS256)';
-                    
+                    secretInput.placeholder = isFirebaseApp ? 'e.g., 123456789012' : (secretInput.dataset.hasSecret === 'true' ? 'Saved - leave blank to keep the current key' : 'Required for Custom App (HS256)');
+                    document.getElementById('tpl-appcheck-secret-status').classList.toggle('hidden', isFirebaseApp);
+
                     document.getElementById('tpl-appcheck-secret-container').classList.toggle('hidden', !(isChecked && requiresSecret));
                     
                     // تفريغ الحقل السري تلقائياً لو اختار مزود خارجي مثل Firebase أو Auth0
@@ -3384,10 +3394,16 @@ The resend option for the template will be disabled.</label></div>
         <div id="tpl-appcheck-secret-container" class="${t.enableAppCheck && requiresAppCheckSecret ? "" : "hidden"}">
             <label id="tpl-appcheck-secret-label" class="field-label">${isFirebaseAppCheckIssuer ? "Firebase Project Number" : "App Check Secret Key"}</label>
             <input class="input-glass font-mono transition"
-                id="tpl-appcheck-secret" 
-                value="${escapeHtml(appCheckSecretValue)}" 
-                placeholder="${isFirebaseAppCheckIssuer ? "e.g., 123456789012" : "Required for Custom App (HS256)"}" />
-                        <p id="tpl-appcheck-legacy-hint"
+                id="tpl-appcheck-secret"
+                value="${escapeHtml(appCheckSecretValue)}"
+                autocomplete="off"
+                data-has-secret="${hasAppCheckSecret}"
+                placeholder="${isFirebaseAppCheckIssuer ? "e.g., 123456789012" : hasAppCheckSecret ? "Saved - leave blank to keep the current key" : "Required for Custom App (HS256)"}" />
+            <p id="tpl-appcheck-secret-status" class="text-xs mt-1 flex items-center gap-2 flex-wrap ${isFirebaseAppCheckIssuer ? "hidden" : ""}">
+              <span class="status-pill ${hasAppCheckSecret ? "is-success" : "is-neutral"}">${hasAppCheckSecret ? "Secret stored" : "No secret stored"}</span>
+              <span class="text-tertiary">${hasAppCheckSecret ? "Type a new secret only if you want to replace the stored one." : "Required for Custom App (HS256)."}</span>
+            </p>
+            <p id="tpl-appcheck-legacy-hint"
                class="text-xs mt-1 ${legacyFirebaseIssuer ? "" : "hidden"}"
                style="color: var(--warning);">
               This template was saved with a Firebase issuer that has no project number.
@@ -3501,15 +3517,29 @@ async function submitTemplateEditor(projectId, templateId, maxAttachments) {
   const isCustomAppCheck =
     issuerSelect.selectedOptions[0]?.dataset.issuerName ===
     "Custom App (Internal)";
-  const appCheckSecret = $("#tpl-appcheck-secret").value.trim();
-  if (appCheck && (isFirebaseAppCheck || isCustomAppCheck) && !appCheckSecret) {
-    return showToast(
-      isFirebaseAppCheck
-        ? "Enter the Firebase Project Number."
-        : "Enter the App Check Secret Key.",
-      "error",
-    );
+  const editorForm = $("#form-template-editor");
+  const isEdit = Boolean(templateId);
+  const hasStoredRecaptcha = editorForm?.dataset.hasRecaptchaSecret === "true";
+  const hasStoredAppCheck = editorForm?.dataset.hasAppCheckSecret === "true";
+
+  const recaptchaSecret = $("#tpl-recaptcha-secret-key").value.trim();
+  if (recaptcha && !recaptchaSecret && !(isEdit && hasStoredRecaptcha)) {
+    return showToast("Enter the reCAPTCHA Secret Key.", "error");
   }
+
+  const appCheckSecret = $("#tpl-appcheck-secret").value.trim();
+  if (appCheck && isFirebaseAppCheck && !appCheckSecret) {
+    return showToast("Enter the Firebase Project Number.", "error");
+  }
+  if (
+    appCheck &&
+    isCustomAppCheck &&
+    !appCheckSecret &&
+    !(isEdit && hasStoredAppCheck)
+  ) {
+    return showToast("Enter the App Check Secret Key.", "error");
+  }
+
   const appCheckIssuer = isFirebaseAppCheck
     ? `https://firebaseappcheck.googleapis.com/${appCheckSecret}`
     : !isCustomAppCheck
@@ -3527,13 +3557,12 @@ async function submitTemplateEditor(projectId, templateId, maxAttachments) {
     bcc: $("#tpl-bcc").value.trim() || null,
 
     enableRecaptchaV2: recaptcha,
-    recaptchaSecretKey: recaptcha
-      ? $("#tpl-recaptcha-secret-key").value.trim()
-      : null,
+    recaptchaSecretKey: recaptcha && recaptchaSecret ? recaptchaSecret : null,
 
     enableAppCheck: appCheck,
     issuer: appCheckIssuer,
-    appCheckSecret: appCheck && !isFirebaseAppCheck ? appCheckSecret : null,
+    appCheckSecret:
+      appCheck && !isFirebaseAppCheck && appCheckSecret ? appCheckSecret : null,
 
     doSaveInHistory: !$("#tpl-donot-save-history").checked,
 
@@ -4267,22 +4296,34 @@ async function subscribeToPlan(planId) {
    ============================================================ */
 async function initAccountPage(user) {
   const token = new URLSearchParams(window.location.search).get("token");
-  const hasToken = Boolean(token);
+  const tokenEmail = token ? decodeVerificationTokenEmail(token) : null;
+  const currentEmail = user.devNotificationEmail || user.email || "";
+
+  let warning = "";
+  let formToken = "";
+  if (token && tokenEmail) {
+    formToken = token;
+  } else if (token) {
+    warning =
+      "This verification link is invalid or has expired. Enter the address you want and save to get a new one.";
+    const url = new URL(location.href);
+    url.searchParams.delete("token");
+    history.replaceState({}, "", url.toString());
+  }
 
   $("#page-content").innerHTML = `
     <h1 class="font-display text-2xl font-bold mb-1">Account</h1>
     <p class="text-secondary text-sm mb-8">Update your profile details.</p>
-    <div class="glass glass-card p-6 max-w-md mb-6">
-      <form id="form-account" 
-      data-token="${hasToken ? token : ""}"
-        data-email="${escapeHtml(user.devNotificationEmail || user.email || "")}"
-      class="space-y-4">
-        <div><label class="field-label" for="account-name">Name</label><input class="input-glass" id="account-name" value="${escapeHtml(user.fullName || "")}" /></div>
-        <div><label class="field-label" for="account-notify-email">Notification email</label><input class="input-glass" id="account-notify-email" value="${escapeHtml(user.devNotificationEmail || user.email || "")}" /></div>
-        <button type="submit" 
-        id="btn-save-account"
-        class="btn btn-aurora btn-sm">${hasToken ? "Verify & Save" : "Save changes"}</button>
-      </form>
+    <div id="account-profile-card" class="glass glass-card p-6 max-w-md mb-6">
+      ${accountProfileCardHTML({
+        fullName: user.fullName || "",
+        currentEmail,
+        email: tokenEmail || "",
+        token: formToken,
+        emailLocked: Boolean(tokenEmail),
+        buttonLabel: tokenEmail ? "Save" : "Save changes",
+        warning,
+      })}
     </div>
     <div class="glass glass-card p-6 max-w-md mb-6">
       <h3 class="font-display font-semibold mb-4">Change password</h3>
@@ -4322,9 +4363,113 @@ async function initAccountPage(user) {
   `;
 }
 
-async function saveAccount(token, email) {
+function decodeVerificationTokenEmail(token) {
+  try {
+    const payload = String(token || "").split(".")[1];
+    if (!payload) return null;
+    const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const bytes = Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
+    const claims = JSON.parse(new TextDecoder().decode(bytes));
+    if (typeof claims.exp === "number" && claims.exp * 1000 < Date.now()) {
+      return null;
+    }
+    const email =
+      claims.email ||
+      claims[
+        "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress"
+      ];
+    return typeof email === "string" && email.includes("@") ? email : null;
+  } catch {
+    return null;
+  }
+}
+
+function accountProfileCardHTML({
+  fullName = "",
+  currentEmail = "",
+  email = "",
+  token = "",
+  emailLocked = false,
+  nameLocked = false,
+  buttonLabel = "Save changes",
+  sent = false,
+  warning = "",
+} = {}) {
+  const emailValue = email || currentEmail;
+  const hint = sent
+    ? "The address is applied only after you open the link."
+    : emailLocked
+      ? "This address came from your verification link."
+      : "Changing this address sends a verification link to it first.";
+
+  return `
+    <form id="form-account" data-token="${escapeHtml(token)}" data-email="${escapeHtml(currentEmail)}" class="space-y-4">
+      ${warning ? `<p class="text-xs" style="color: var(--warning)">${escapeHtml(warning)}</p>` : ""}
+      <div>
+        <label class="field-label" for="account-name">Name</label>
+        <input class="input-glass disabled:opacity-50 disabled:cursor-not-allowed" id="account-name" value="${escapeHtml(fullName)}" ${nameLocked ? "disabled" : ""} />
+      </div>
+      <div>
+        <label class="field-label" for="account-notify-email">Notification email</label>
+        <input class="input-glass disabled:opacity-50 disabled:cursor-not-allowed" id="account-notify-email" value="${escapeHtml(emailValue)}" ${emailLocked ? "disabled" : ""} />
+        <p class="text-xs text-tertiary mt-1">${escapeHtml(hint)}</p>
+      </div>
+      ${sent ? accountVerifySentHTML(emailValue) : ""}
+      ${
+        sent
+          ? `<button type="button" class="btn btn-ghost btn-sm" data-action="account-email-reset">Use a different email</button>`
+          : `<button type="submit" id="btn-save-account" class="btn btn-aurora btn-sm">${escapeHtml(buttonLabel)}</button>`
+      }
+    </form>
+  `;
+}
+
+function accountVerifySentHTML(email) {
+  return `
+    <div id="account-verify-success" class="text-center py-6" role="status" tabindex="-1">
+      <div class="w-12 h-12 mx-auto mb-4 flex items-center justify-center" style="background: var(--success-bg)">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--success)" stroke-width="2.5">
+          <polyline points="20 6 9 17 4 12" />
+        </svg>
+      </div>
+      <h3 class="font-display font-semibold text-lg mb-2">Verification email sent</h3>
+      <p class="text-secondary text-sm leading-relaxed mb-2">
+        If ${escapeHtml(email)} can receive mail, a verification link is on its way. Open it to finish the change. Nothing changes until you do.
+      </p>
+    </div>
+  `;
+}
+
+function showAccountVerifySent({ fullName, pendingEmail, currentEmail }) {
+  const card = $("#account-profile-card");
+  if (!card) return;
+  card.innerHTML = accountProfileCardHTML({
+    fullName,
+    currentEmail,
+    email: pendingEmail,
+    nameLocked: true,
+    emailLocked: true,
+    sent: true,
+  });
+  $("#account-verify-success")?.focus();
+}
+
+function resetAccountProfileCard() {
+  const form = $("#form-account");
+  const card = $("#account-profile-card");
+  if (!card) return;
+  card.innerHTML = accountProfileCardHTML({
+    fullName: $("#account-name")?.value.trim() || "",
+    currentEmail: form?.dataset.email || "",
+  });
+  $("#account-name")?.focus();
+}
+
+async function saveAccount(token, currentEmail) {
   const fullName = $("#account-name").value.trim();
-  const notifyEmail = $("#account-notify-email").value.trim();
+  const emailInput = $("#account-notify-email");
+  const notifyEmail = emailInput.value.trim();
 
   if (!fullName) {
     showToast("Name cannot be empty.", "error");
@@ -4336,25 +4481,61 @@ async function saveAccount(token, email) {
     return;
   }
 
-  if (!token && notifyEmail !== email) {
+  if (!isValidEmail(notifyEmail)) {
+    showToast("Enter a valid email address.", "error");
+    return;
+  }
+
+  // مفيش توكن والإيميل اتغير: ابعت لينك، واقفل الكارت.
+  if (!token && !emailInput.disabled && notifyEmail !== currentEmail) {
     try {
       await AuthService.verifyEmail(notifyEmail, "account");
-      showToast("Verification email sent. Please check your inbox.", "success");
+      showAccountVerifySent({
+        fullName,
+        pendingEmail: notifyEmail,
+        currentEmail,
+      });
     } catch (err) {
-      showToast(friendlyError(err), "error");
+      showToast(
+        friendlyError(err, "Could not send the verification email."),
+        "error",
+      );
     }
     return;
   }
 
   try {
-    await UserService.updateMe({
-      token,
+    const saved = await UserService.updateMe({
+      token: token || null,
       fullName,
       devNotificationEmail: notifyEmail,
     });
+
+    const url = new URL(location.href);
+    if (url.searchParams.has("token")) {
+      url.searchParams.delete("token");
+      history.replaceState({}, "", url.toString());
+    }
+
+    $("#account-profile-card").innerHTML = accountProfileCardHTML({
+      fullName: saved?.fullName || fullName,
+      currentEmail: saved?.devNotificationEmail || notifyEmail,
+    });
+
     showToast("Profile updated.", "success");
   } catch (err) {
-    showToast(friendlyError(err), "error");
+    const message = friendlyError(err, "Could not update your profile.");
+    if (token) {
+      const url = new URL(location.href);
+      url.searchParams.delete("token");
+      history.replaceState({}, "", url.toString());
+      $("#account-profile-card").innerHTML = accountProfileCardHTML({
+        fullName,
+        currentEmail,
+        warning: `${message} Enter the address again and save to get a new link.`,
+      });
+    }
+    showToast(message, "error");
   }
 }
 
@@ -6060,6 +6241,10 @@ document.addEventListener("click", async (e) => {
 
     case "delete-account": {
       await deleteAccount();
+      break;
+    }
+    case "account-email-reset": {
+      resetAccountProfileCard();
       break;
     }
     case "view-submission": {
